@@ -19,6 +19,8 @@ func HandleCron(w http.ResponseWriter, r *http.Request) {
 
 	client.CronSpec{Jobs: []client.CronJob{{
 		ID:                "cron:antivirus:scan-folder",
+		Name:              "scan-folder",
+		Tags:              []string{"scan"},
 		Path:              "/api/scan-folder",
 		Method:            "POST",
 		Schedule:          "0 2 * * *",

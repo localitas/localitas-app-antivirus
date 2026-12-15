@@ -41,7 +41,7 @@ func identity(userID, permission string) string {
 
 func newTestApp(t *testing.T) (*App, *http.ServeMux) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "antivirus.sqlitedb"))
+	db, err := sql.Open(coreSQLite, filepath.Join(t.TempDir(), "antivirus.sqlitedb"))
 	if err != nil {
 		t.Fatal(err)
 	}

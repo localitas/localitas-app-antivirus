@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	client "github.com/localitas/localitas-go"
@@ -49,13 +50,9 @@ func TestHandleCron_TheNightlyScanJob(t *testing.T) {
 
 	var req ScanFolderRequest
 	strictDecode(t, job.Body, &req)
-	if req.Path != dataDir {
-		t.Fatalf("job scans %q, want the data directory %q", req.Path, dataDir)
-	}
-	for _, skip := range []string{"raft", "bleve-indices", "logs", "*.sqlitedb", "*.sqlitedb-wal", "*.sqlitedb-shm", "*.log"} {
-		if !contains(req.Exclude, skip) {
-			t.Errorf("job does not exclude %q: %v", skip, req.Exclude)
-		}
+	want := []string{filepath.Join(dataDir, "apps", "filesystem", "blobs"), filepath.Join(dataDir, "apps", "filesystem", "users")}
+	if strings.Join(req.Folders, ",") != strings.Join(want, ",") {
+		t.Fatalf("job scans %v, want the folders holding people's files %v", req.Folders, want)
 	}
 }
 
@@ -71,16 +68,7 @@ func TestHandleCron_DefaultsToTheHomeDataDir(t *testing.T) {
 	strictDecode(t, rec.Body.Bytes(), &spec)
 	var req ScanFolderRequest
 	strictDecode(t, spec.Jobs[0].Body, &req)
-	if want := filepath.Join(home, ".localitas"); req.Path != want {
-		t.Fatalf("job scans %q, want %q", req.Path, want)
+	if want := filepath.Join(home, ".localitas", "apps", "filesystem", "blobs"); len(req.Folders) == 0 || req.Folders[0] != want {
+		t.Fatalf("job scans %v, want %s first", req.Folders, want)
 	}
-}
-
-func contains(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }

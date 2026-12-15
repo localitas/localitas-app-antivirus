@@ -27,10 +27,12 @@ func HandleCron(w http.ResponseWriter, r *http.Request) {
 		Description:       "Scans all files in localitas data directory for threats",
 		ExecutionStrategy: "all_nodes",
 		Timeout:           "3600s",
-		Body: client.JSONBody(ScanFolderRequest{
-			Path:    dataDir,
-			Exclude: []string{"raft", "bleve-indices", "logs", "*.sqlitedb", "*.sqlitedb-wal", "*.sqlitedb-shm", "*.log"},
-		}),
+		// The folders holding people's files: managed files' bytes, and
+		// each person's own folder. clamd, on the host, scans them.
+		Body: client.JSONBody(ScanFolderRequest{Folders: []string{
+			filepath.Join(dataDir, "apps", "filesystem", "blobs"),
+			filepath.Join(dataDir, "apps", "filesystem", "users"),
+		}}),
 		Retry: &client.CronRetry{MaxAttempts: 1},
 	}}}.ServeHTTP(w, r)
 }

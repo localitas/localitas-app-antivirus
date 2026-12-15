@@ -3,6 +3,7 @@ package antivirus
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -86,63 +87,40 @@ func (h *handler) handleScan(w http.ResponseWriter, r *http.Request) {
 }
 
 // ScanFolderRequest is the body of POST /api/scan-folder: the host
-// directory to walk and the names (globs) to skip.
+// folders, holding people's files, that clamd scans.
 type ScanFolderRequest struct {
-	Path    string   `json:"path"`
-	Exclude []string `json:"exclude,omitempty"`
+	Folders []string `json:"folders"`
 }
 
-// ScanFolderResult is what a folder scan found: how many files it scanned,
-// and each scan it recorded.
+// ScanFolderResult is what a folder scan found: how many folders clamd
+// scanned, and each threat it found, recorded.
 type ScanFolderResult struct {
-	Scanned int           `json:"scanned"`
+	Folders int           `json:"folders"`
 	Results []*ScanResult `json:"results"`
 }
 
-func (h *handler) doScanFolder(ctx context.Context, userID, path string, exclude []string) (ScanFolderResult, error) {
-	var results []*ScanResult
-	scanned := 0
-	filepath.Walk(path, func(fpath string, info os.FileInfo, err error) error {
+// doScanFolder has clamd, which runs on the host, scan each folder: the
+// app's container holds no host files, so it walks none. What clamd finds
+// is recorded; a folder clamd cannot read fails the scan.
+func (h *handler) doScanFolder(ctx context.Context, userID string, folders []string) (ScanFolderResult, error) {
+	results := make([]*ScanResult, 0)
+	for _, folder := range folders {
+		found, err := h.app.Scanner.ContScanPath(folder)
 		if err != nil {
-			return nil
+			return ScanFolderResult{}, fmt.Errorf("scan %s: %w", folder, err)
 		}
-		if info.IsDir() {
-			base := filepath.Base(fpath)
-			for _, ex := range exclude {
-				if matched, _ := filepath.Match(ex, base); matched {
-					return filepath.SkipDir
-				}
+		for _, f := range found {
+			if f.Clean {
+				continue
 			}
-			return nil
-		}
-		for _, ex := range exclude {
-			if matched, _ := filepath.Match(ex, filepath.Base(fpath)); matched {
-				return nil
+			result, err := h.app.Store.RecordScan(ctx, userID, filepath.Base(f.Path), 0, "infected", f.ThreatName, f.Path, 0)
+			if err != nil {
+				return ScanFolderResult{}, fmt.Errorf("record the threat in %s: %w", f.Path, err)
 			}
-		}
-
-		clean, threatName, scanErr := h.app.Scanner.ScanPath(fpath)
-		if scanErr != nil {
-			return nil
-		}
-		scanned++
-
-		verdict := "clean"
-		if !clean {
-			verdict = "infected"
-		}
-		result, recErr := h.app.Store.RecordScan(ctx, userID, filepath.Base(fpath), info.Size(), verdict, threatName, fpath, 0)
-		if recErr == nil {
 			results = append(results, result)
 		}
-		return nil
-	})
-
-	if results == nil {
-		results = make([]*ScanResult, 0)
 	}
-
-	return ScanFolderResult{Scanned: scanned, Results: results}, nil
+	return ScanFolderResult{Folders: len(folders), Results: results}, nil
 }
 
 // handleScanFolder walks a host directory; only core's nightly job may ask.
@@ -154,13 +132,13 @@ func (h *handler) handleScanFolder(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusBadRequest, "invalid body")
 		return
 	}
-	if req.Path == "" {
-		writeErr(w, r, http.StatusBadRequest, "path is required")
+	if len(req.Folders) == 0 {
+		writeErr(w, r, http.StatusBadRequest, "folders are required")
 		return
 	}
 
 	work := func(ctx context.Context) (ScanFolderResult, error) {
-		return h.doScanFolder(ctx, userID, req.Path, req.Exclude)
+		return h.doScanFolder(ctx, userID, req.Folders)
 	}
 
 	if client.RunAsync(h.app.client, w, r, work) {

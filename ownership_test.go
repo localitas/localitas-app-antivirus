@@ -131,18 +131,14 @@ func TestScanFolder_OnlyCore(t *testing.T) {
 			t.Errorf("scan-folder with %q: %d, want 403", token, rec.Code)
 		}
 	}
-	empty := t.TempDir()
-	req := httptest.NewRequest("POST", "/api/scan-folder", strings.NewReader(`{"path":"`+empty+`"}`))
-	req.Header.Set("Authorization", "Bearer "+testAPIToken)
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
+	rec := scanFolders(t, standInClamd(t, map[string][]string{"/data/blobs": {"/data/blobs: OK"}}), "/data/blobs")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("core's scan-folder: %d %s", rec.Code, rec.Body)
 	}
 	var result ScanFolderResult
 	strictDecode(t, rec.Body.Bytes(), &result)
-	if result.Scanned != 0 || result.Results == nil || len(result.Results) != 0 {
-		t.Fatalf("an empty folder's scan: %+v (results must be an empty list, not null)", result)
+	if result.Folders != 1 || result.Results == nil || len(result.Results) != 0 {
+		t.Fatalf("a clean folder's scan: %+v (results must be an empty list, not null)", result)
 	}
 }
 

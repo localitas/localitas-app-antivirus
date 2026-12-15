@@ -59,41 +59,6 @@ func (s *Scanner) Version() (string, error) {
 	return strings.TrimRight(string(buf[:n]), "\x00\n"), nil
 }
 
-func (s *Scanner) ScanPath(filePath string) (clean bool, threatName string, err error) {
-	conn, err := net.DialTimeout("unix", s.socketPath, 10*time.Second)
-	if err != nil {
-		return false, "", fmt.Errorf("clamd not reachable: %w", err)
-	}
-	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(5 * time.Minute))
-
-	cmd := fmt.Sprintf("zSCAN %s\x00", filePath)
-	if _, err := conn.Write([]byte(cmd)); err != nil {
-		return false, "", fmt.Errorf("send SCAN: %w", err)
-	}
-
-	resp := make([]byte, 1024)
-	n, readErr := conn.Read(resp)
-	if readErr != nil {
-		return false, "", fmt.Errorf("read response: %w", readErr)
-	}
-	response := strings.TrimRight(string(resp[:n]), "\x00\n")
-
-	if strings.HasSuffix(response, "OK") {
-		return true, "", nil
-	}
-	if strings.Contains(response, "FOUND") {
-		parts := strings.SplitN(response, ":", 2)
-		if len(parts) == 2 {
-			threat := strings.TrimSpace(parts[1])
-			threat = strings.TrimSuffix(threat, " FOUND")
-			return false, strings.TrimSpace(threat), nil
-		}
-		return false, "unknown", nil
-	}
-	return false, "", fmt.Errorf("unexpected clamd response: %s", response)
-}
-
 type ContScanResult struct {
 	Path       string
 	Clean      bool
@@ -113,39 +78,31 @@ func (s *Scanner) ContScanPath(dirPath string) ([]ContScanResult, error) {
 		return nil, fmt.Errorf("send CONTSCAN: %w", err)
 	}
 
-	var all []byte
-	buf := make([]byte, 4096)
-	for {
-		n, readErr := conn.Read(buf)
-		if n > 0 {
-			all = append(all, buf[:n]...)
-		}
-		if readErr != nil {
-			break
-		}
+	all, err := io.ReadAll(conn)
+	if err != nil {
+		return nil, fmt.Errorf("read clamd's answer: %w", err)
 	}
 
+	// With the z prefix clamd ends each line with a NUL: one line per
+	// threat found, or the folder OK, or an ERROR it met.
 	var results []ContScanResult
-	for _, line := range strings.Split(strings.TrimRight(string(all), "\x00\n"), "\n") {
+	for _, line := range strings.FieldsFunc(string(all), func(r rune) bool { return r == 0 || r == '\n' }) {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
-		parts := strings.SplitN(line, ":", 2)
-		if len(parts) != 2 {
-			continue
+		filePath, verdict, found := strings.Cut(line, ": ")
+		if !found {
+			return nil, fmt.Errorf("clamd answered %q", line)
 		}
-		filePath := strings.TrimSpace(parts[0])
-		verdict := strings.TrimSpace(parts[1])
-
-		r := ContScanResult{Path: filePath}
-		if verdict == "OK" {
-			r.Clean = true
-		} else if strings.HasSuffix(verdict, "FOUND") {
-			r.Clean = false
-			r.ThreatName = strings.TrimSpace(strings.TrimSuffix(verdict, "FOUND"))
+		switch {
+		case verdict == "OK":
+			results = append(results, ContScanResult{Path: filePath, Clean: true})
+		case strings.HasSuffix(verdict, "FOUND"):
+			results = append(results, ContScanResult{Path: filePath, ThreatName: strings.TrimSpace(strings.TrimSuffix(verdict, "FOUND"))})
+		default:
+			return nil, fmt.Errorf("clamd could not scan %s: %s", filePath, verdict)
 		}
-		results = append(results, r)
 	}
 	return results, nil
 }

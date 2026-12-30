@@ -131,6 +131,7 @@ type indexPage struct {
 func (a *App) RegisterRoutes(mux *http.ServeMux) {
 	h := &handler{app: a}
 	mux.HandleFunc("GET /{$}", a.handleIndex)
+	mux.Handle("GET /static/", staticFiles)
 	// Scans belong to the user core vouches for; uploading one needs write
 	// scope. Walking a host directory is core's nightly job alone.
 	mux.Handle("POST /api/scan-file", client.AuthMiddleware(client.RequireScopeFunc(client.ScopeWrite, h.handleScan)))
